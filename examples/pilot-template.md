@@ -73,7 +73,7 @@ rubric:
     weight: 0.4
 
 scoring:
-  precision: (Σ achieved_weight) / (Σ all_weight)
+  score: (Σ achieved_weight) / (Σ all_weight) × 100   # 0〜100。acceptance_margin と同じ単位
   pass_critical: 全 [critical] が ○ なら ○、1つでも × / 部分的 なら ×
 ```
 

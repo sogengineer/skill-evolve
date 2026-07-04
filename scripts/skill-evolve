@@ -128,6 +128,35 @@ EOF
     info "作成: assets/coach_meta_prompt.md(雛形。Phase B で埋める)"
   fi
 
+  if [ ! -f "$target/assets/feedback_spec.md" ]; then
+    cat > "$target/assets/feedback_spec.md" <<'EOF'
+# feedback_spec — μ_f(採点関数)仕様
+
+<!-- 雛形。Phase B(pilot)で確定させる。書き方: examples/pilot-template.md の 1 節 -->
+<!-- スコアは 0〜100(rubric 加重達成率 × 100)。acceptance_margin と同じ単位 -->
+
+input:
+  - <対象スキルへの入力(ファイル一覧、プロンプト、コンテキスト等)>
+  - <期待される結果(ground truth)>
+
+expected_output_shape:
+  - <出力の構造仕様(テーブル、JSON、自由記述 etc.)>
+
+rubric:
+  - id: r1
+    text: "[critical] <最低ラインを 1 文で記述>"
+    weight: 1.0
+  - id: r2
+    text: "<通常要件>"
+    weight: 0.8
+
+scoring:
+  score: (Σ achieved_weight) / (Σ all_weight) × 100   # 0〜100
+  pass_critical: 全 [critical] が ○ なら ○、1つでも × / 部分的 なら ×
+EOF
+    info "作成: assets/feedback_spec.md(雛形。Phase B で確定)"
+  fi
+
   # test_cases 雛形
   if [ ! -f "$target/tests/test_cases.md" ]; then
     cat > "$target/tests/test_cases.md" <<EOF

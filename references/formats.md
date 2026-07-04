@@ -61,7 +61,8 @@ shared_permanent_buffers: []   # .claude/skill-evolve/shared/ 配下のファイ
 
 - ケース数は `pilot_mode` に従う: `minimal` は **6 ケース**(train 4 / val 2)、
   `full` は **12 ケース**(train 8 / val 4)
-- `[critical]` を最低 1 つ含めること(全ケース合計で 1〜3 個が目安。全部 critical はダメ)
+- 各ケースの rubric に `[critical]` を最低 1 つ含めること。critical として扱う **要件の種類** は
+  スキル全体で 1〜3 個に絞る(同じ critical 要件を複数ケースで再利用するのはよい。全部 critical はダメ)
 - `n_minibatches=4` なら train を 4 分割するので train ≥ 8 が望ましい
 - fixtures は `tests/fixtures/case-XX/` に 1 ケース 1 ディレクトリで置く
 
