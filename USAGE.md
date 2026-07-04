@@ -1,7 +1,7 @@
 # skill-evolve 使い方ガイドライン
 
-実際に `skill-evolve` を動かして、対象スキルを改善するまでの **実務手順書**。
-概念や理論は [README.md](./README.md) を参照。本書は「具体的に何をどの順で実行するか」に絞っている。
+`skill-evolve` で対象スキルを改善するまでの **人間の実務手順書**。
+セットアップと定型作業は `scripts/skill-evolve` CLI が引き取るので、本書は **人間にしかできない判断**(rubric 起草・直感突合・編集レビュー・昇格判定)に絞って説明する。概念や理論は [README.md](./README.md)、ループの仕様は [SKILL.md](./SKILL.md) を参照。
 
 ---
 
@@ -9,11 +9,11 @@
 
 - [前提条件](#前提条件)
 - [人間の作業 vs 自動の境界線](#人間の作業-vs-自動の境界線)
-- [Phase A: セットアップ(初回のみ)](#phase-a-セットアップ初回のみ)
+- [Phase A: セットアップ(コマンド 2 つで完了)](#phase-a-セットアップコマンド-2-つで完了)
 - [Phase B: pilot(Step -1) — 最初の 1 回は必ず通す](#phase-b-pilotstep--1--最初の-1-回は必ず通す)
 - [Phase C: 本ループの実行](#phase-c-本ループの実行)
 - [Phase D: 結果の解釈と次アクション](#phase-d-結果の解釈と次アクション)
-- [手作業を減らす裏技的 Tips](#手作業を減らす裏技的-tips)
+- [手作業を減らす Tips](#手作業を減らす-tips)
 - [運用ノウハウ](#運用ノウハウ)
 - [トラブルシューティング](#トラブルシューティング)
 - [チェックリスト(印刷用)](#チェックリスト印刷用)
@@ -30,7 +30,7 @@
 | Claude Code がインストール済み | `claude --version` |
 | 対象スキルが `.claude/skills/<name>/SKILL.md` に存在 | `ls .claude/skills/` |
 | 対象スキルを一度通常実行して、入出力の形を理解している | 手動で `/<対象skill名>` を 1〜2 回実行 |
-| 対象スキルの description ↔ body の乖離は事前に手で潰してある | README の Step 0a を参照 |
+| 対象スキルの description ↔ body の乖離は事前に手で潰してある | SKILL.md の Step 0a を参照 |
 | `[critical]` 要件が言語化できる | 「これが落ちたら全体失敗」の項目を 1〜3 個列挙できるか |
 
 > [!warning] 「rubric が立てられない」と感じたら
@@ -42,81 +42,69 @@
 
 skill-evolve は「全自動」ではない。**判断責任を持つ作業は必ず人間が担う**設計になっている。線引きを明確に把握しておくと、不必要な手作業も、危険な自動化も避けられる。
 
+### 一文サマリー
+
+> 「**設計と判断は人間**、**実行と計測は自動**」
+
+- **rubric を書く / 直感判定する / 編集を読んでレビューする / 棄却を恒久化する** ← これらは人間
+- **scaffold を作る / 選手として走らせる / 診断する / 編集案を生成する / ゲートで篩う / validation する / Red flags を静的検査する / 昇格候補を抽出する** ← これらは自動(ループ本体 + CLI)
+
 ### マトリクス
 
 | Phase / Step | 人間がやるべきこと | 自動でやるべきこと | 境界の理由 |
 |---|---|---|---|
-| **Phase A: セットアップ** | 初回ディレクトリ作成、.gitignore 整備 | — | 1 回だけなのでスクリプト化の ROI が低い |
+| **Phase A: セットアップ** | — | **`scripts/skill-evolve init` が全て実施** | 定型作業。判断が要らない |
 | **Phase B-1: test_cases 作成** | **prompt 文 / rubric の起草** | 既存ノートからのケース抽出補助 | rubric 設計は本ループの「設計図」。LLM 起草は容易に流れる |
 | **Phase B-2: 手動採点** | **「直感と一致するか」の判定** | μ_f の機械的スコア計算 | 直感の言語化 = 暗黙知の形式知化。LLM では代替不可 |
 | **Phase B-3: rubric 修正** | **不一致原因の特定** | 修正案の下書き提示 | 「なぜ不一致か」は対象ドメインの知識が要る |
 | **Phase B-4: コーチ動作確認** | **Red flags 検出** | 編集案の生成 | 「これは合理化された逃げ」かは経験ベース |
 | **Phase B-5: コスト試算** | 予算判断 | 計算 | 投資判断は人間 |
-| **Phase C-1: 入力契約 YAML** | パラメータの初期値判断 | 後続イテレーションでの動的調整 | 初期値はドメイン依存 |
+| **Phase C-1: config 調整** | パラメータの初期値判断 | 後続イテレーションでの動的調整 | 初期値はドメイン依存 |
 | **Phase C-2: 本ループ実行** | — | **全て自動**(選手 / リフレクタ / コーチ / ゲート / validation) | ここが skill-evolve の本体 |
 | **Phase C-3: 実行中観察** | 介入シグナルの読み取り | メトリクスの可視化 | 「いつ止めるか」の判断 |
 | **Phase C-4: 介入判断** | **本ループ停止判断** | ロールバック実行 | スキル設計疑念は人間判断 |
-| **Phase D-1: changelog 読解** | **採用編集の妥当性レビュー** | 差分表示 | 局所修正の質は人間が読む |
+| **Phase D-1: changelog 読解** | **採用編集の妥当性レビュー** | `check` による静的 Red flags 検査 | 局所修正の質は人間が読む |
 | **Phase D-2: 編集の revert** | 「これは肥大化バイアス」の検出 | revert 実行 | パターン認識 |
-| **Phase D-3: permanent 昇格** | **昇格 / 不昇格の最終判断** | 候補抽出 + クラスタリング | 恒久ルール化は重い判断 |
-
-### 一文サマリー
-
-> 「**設計と判断は人間**、**実行と計測は自動**」
-
-具体的には:
-
-- **rubric を書く / 直感判定する / 編集を読んでレビューする / 棄却を恒久化する** ← これらは人間
-- **選手として走らせる / リフレクタとして診断する / コーチとして編集案を生成する / ミニバッチゲートで篩う / validation する** ← これらは自動
+| **Phase D-3: permanent 昇格** | **昇格 / 不昇格の最終判断** | `promote` による候補抽出 + クラスタリング | 恒久ルール化は重い判断 |
 
 ### 自動化してはいけないライン
 
-以下の自動化はやめておく(過去のしくじり集として):
+これ以上の自動化はやめておく。理由の全表は [references/red-flags.md](./references/red-flags.md) の「自動化してはいけないライン」を参照。要点だけ:
 
-| 自動化案 | なぜダメか |
-|---|---|
-| 「rubric の不一致を LLM に検出させて自動修正」 | rubric 修正は「採点の物差し」変更。LLM に任せると基準が緩む方向に流れる |
-| 「Red flags 該当を LLM に判定させて自動却下」 | Red flags は **そう見えて実は正しい** ケースがあり、人間文脈読みが要る |
-| 「permanent buffer への自動昇格」 | 判断ミスが恒久ルール化される。3 回却下のシグナルは正しくない場合もある |
-| 「validation スコアだけで Phase D を終わらせる」 | スコア改善でも「frontmatter を勝手に書き換えた」「肥大化した」を見落とす |
+- rubric の自動修正 → 採点基準が緩む方向に流れる
+- Red flags の自動却下 → そう見えて実は正しいケースを潰す
+- permanent buffer への自動昇格 → 判断ミスが恒久ルール化される
+- スコアだけで Phase D 完了 → frontmatter 改変・肥大化を見落とす
 
 ---
 
-## Phase A: セットアップ(初回のみ)
+## Phase A: セットアップ(コマンド 2 つで完了)
 
-### A-1. skill-evolve 本体を対象プロジェクトに導入
-
-```bash
-# 対象プロジェクトのリポジトリルートで実行
-TARGET_PROJECT=/path/to/your/project
-mkdir -p "$TARGET_PROJECT/.claude/skills/skill-evolve"
-cp /Users/tenex01/project_persol/skill-evolve/SKILL.md \
-   "$TARGET_PROJECT/.claude/skills/skill-evolve/SKILL.md"
-```
-
-### A-2. 対象スキルディレクトリに作業用サブディレクトリを作る
+### A-1. skill-evolve を 1 回だけインストール(マシンごと)
 
 ```bash
-TARGET_SKILL=$TARGET_PROJECT/.claude/skills/<対象skill名>
-mkdir -p "$TARGET_SKILL/.skill-opt"
-cp "$TARGET_SKILL/SKILL.md" "$TARGET_SKILL/.skill-opt/baseline.md"
-touch "$TARGET_SKILL/.skill-opt/changelog.md"
-touch "$TARGET_SKILL/.skill-opt/rejection-buffer-permanent.yaml"
+# 本リポジトリを clone した場所で
+./scripts/skill-evolve install
 ```
 
-> `.skill-opt/` は `.git/` と同じ慣例でドット先頭にして visible ツリーから外しているため、`.gitignore` に **追加しない**(永続資産なので git 管理対象に含めるべき)。
+`~/.claude/skills/skill-evolve` に symlink を張る。**全プロジェクトからこの 1 箇所を参照する**ため、プロジェクトごとの SKILL.md コピーは不要になり、`git pull` だけで全プロジェクトに更新が届く。symlink を避けたい環境は `install --copy`。
 
-### A-3. .gitignore の方針
+### A-2. 対象スキルごとに scaffold を生成(対象プロジェクトで)
 
-```gitignore
-# per-run データのみ除外(長期資産は通常通り git 管理に含める)
-.claude/skills/*/.skill-opt/rejection-buffer-run.yaml
-.claude/skills/*/.skill-opt/.tmp-iter-*/
+```bash
+cd /path/to/your/project
+/path/to/skill-evolve/scripts/skill-evolve init <対象skill名>
 ```
 
-長期資産(`baseline.md` / `changelog.md` / `rejection-buffer-permanent.yaml` /
-`coach_meta_prompt.md` / `feedback_spec.md` / `pilot_report.md`)は何も書かなければ通常通り
-コミット対象になる。これらが履歴に残ることが「育つ知識ベース」の正体。
+これ 1 コマンドで以下が揃う(手作業ゼロ):
+
+- `.claude/skill-evolve/config.yaml` — プロジェクト共通デフォルト(初回のみ)
+- `.claude/skill-evolve/targets/<name>/` — `config.yaml` + `assets/`(baseline・changelog・permanent buffer・coach_meta_prompt 雛形)+ `tests/`(test_cases 雛形 + fixtures/)+ `runs/`
+- `.gitignore` に `runs/` 除外ルールを追記(未追記の場合のみ)
+
+> [!note] git 管理の方針
+> `assets/` と `tests/` はコミット対象(履歴に残ることが「育つ知識ベース」の正体)。
+> gitignore 対象は `runs/` 配下の per-run データだけ。init が設定するので手作業は不要。
 
 ---
 
@@ -142,15 +130,13 @@ touch "$TARGET_SKILL/.skill-opt/rejection-buffer-permanent.yaml"
 
 minimal でも **permanent buffer は通常通り更新する** ので、後で full に移行したときに学びが
 引き継げる。「お試し、ただしお試しも長期成果に寄与させる」設計。
+選んだモードは `targets/<name>/config.yaml` の `pilot_mode` に書く。
 
 ### B-1. test_cases を書き出す
 
-`examples/pilot-template.md` の構造を雛形に、対象スキルディレクトリ配下に作成:
-
-```bash
-mkdir -p "$TARGET_SKILL/examples"
-$EDITOR "$TARGET_SKILL/examples/test_cases.md"
-```
+`init` が生成した雛形 `.claude/skill-evolve/targets/<name>/tests/test_cases.md` を埋める
+(形式の正本は [references/formats.md](./references/formats.md)、書き方の詳細は
+[examples/pilot-template.md](./examples/pilot-template.md))。
 
 書くときの実務目安:
 
@@ -161,6 +147,8 @@ $EDITOR "$TARGET_SKILL/examples/test_cases.md"
 | `[critical]` の数 | 1〜3 個(全部 critical はダメ。優先度が消える) |
 | 成功ケース : 失敗ケース | だいたい 6:4 〜 7:3 |
 | 境界ケース(rubric が分かれる微妙な入力) | 必ず 1 件は入れる |
+
+入力データが要るケースは `tests/fixtures/case-XX/` に 1 ケース 1 ディレクトリで置く。
 
 ### B-2. 手で対象スキルを実行して採点
 
@@ -179,7 +167,6 @@ $EDITOR "$TARGET_SKILL/examples/test_cases.md"
 | case-02 | × | × | ✅ | — |
 | case-03 | ○ | × | ❌ | r4 が甘い → `[critical]` 化 |
 | case-04 | × | ○ | ❌ | r2 が厳しすぎる → 「部分的」許容に修正 |
-| ... | | | | |
 
 **不一致が出たら必ず rubric を直す**。対象スキルが悪いのではなく rubric が悪い。
 
@@ -192,7 +179,7 @@ $EDITOR "$TARGET_SKILL/examples/test_cases.md"
 
 ```
 Claude Code セッションで:
-> /skill-evolve を pilot モードで起動して、
+> /skill-evolve target=<対象skill名> を pilot モードで起動して、
   test_cases から train を 4 件選んで 1 イテレーションだけ回して、
   コーチの編集案を出力だけしてください(採用はしない)。
 ```
@@ -201,10 +188,10 @@ Claude Code セッションで:
 
 - [ ] 提案された編集が rubric の失敗ケースに対応している
 - [ ] 過剰な抽象化や全書き換えではない
-- [ ] Red flags(後述)に該当する提案が混ざっていない
+- [ ] Red flags(references/red-flags.md)に該当する提案が混ざっていない
 - [ ] permanent buffer の `coach_instruction` 候補になりそうな「明らかに効かない」提案が混ざっていない
 
-全て ✅ なら本ループ Go。1 つでも ❌ なら `coach_meta_prompt.md` を直して再試行。
+全て ✅ なら本ループ Go。1 つでも ❌ なら `assets/coach_meta_prompt.md` を直して再試行。
 
 ### B-5. コスト試算
 
@@ -225,46 +212,46 @@ Claude Code セッションで:
 ### B-6. pilot 成果物を確定
 
 ```
-$TARGET_SKILL/.skill-opt/
-├── feedback_spec.md            ← μ_f の最終仕様
-├── coach_meta_prompt.md     ← コーチへの初期指示
-└── pilot_report.md             ← 一致度 + コスト試算 + Go/No-Go 判定
+.claude/skill-evolve/targets/<name>/assets/
+├── feedback_spec.md         ← μ_f の最終仕様
+├── coach_meta_prompt.md     ← コーチへの初期指示(ドメイン前提のみ)
+└── pilot_report.md          ← 一致度 + コスト試算 + Go/No-Go 判定
 ```
 
 ---
 
 ## Phase C: 本ループの実行
 
-### C-1. 入力契約 YAML を準備
+### C-1. config を確認・調整
+
+`init` が生成済みの `targets/<name>/config.yaml` を開き、pilot の結果を踏まえて調整する
+(形式は [references/formats.md](./references/formats.md)):
 
 ```yaml
-# $TARGET_SKILL/.skill-opt/run_config.yaml
-target_skill_path:       /abs/path/to/.claude/skills/<対象>/SKILL.md
-test_cases_path:         /abs/path/to/.claude/skills/<対象>/examples/test_cases.md
-feedback_spec_path:      /abs/path/to/.claude/skills/<対象>/.skill-opt/feedback_spec.md
-coach_meta_prompt_path:  /abs/path/to/.claude/skills/<対象>/.skill-opt/coach_meta_prompt.md
-pilot_mode: full         # minimal で立ち上げ、後で full に格上げが推奨
-max_iterations: 3        # minimal なら 2
-edit_budget: 4
-acceptance_margin: 5
-n_minibatches: 4         # minimal なら 2
+skill_path: .claude/skills/<name>/SKILL.md
+pilot_mode: full             # minimal で立ち上げ、後で full に格上げが推奨
+max_iterations: 3            # minimal なら 2
+n_minibatches: 4             # minimal なら 2
+shared_permanent_buffers: []
 ```
+
+`edit_budget`(既定 4)と `acceptance_margin`(既定 5)は共通デフォルト
+(`.claude/skill-evolve/config.yaml`)から継承。変えたいときだけ書く。
 
 ### C-2. Claude Code から起動
 
 ```
-> /skill-evolve を以下の設定で本ループ実行してください:
-  <run_config.yaml の内容をペースト>
+> /skill-evolve target=<対象skill名> で本ループを実行してください
 ```
 
-または対話モードを使わずヘッドレスで:
+またはヘッドレスで:
 
 ```bash
-claude -p "/skill-evolve を実行: target=$TARGET_SKILL/SKILL.md, \
-  test_cases=$TARGET_SKILL/examples/test_cases.md, \
-  feedback_spec=$TARGET_SKILL/.skill-opt/feedback_spec.md, \
-  max_iter=3, edit_budget=4, margin=5, n_minibatches=4"
+claude -p "/skill-evolve target=<対象skill名> で本ループを実行"
 ```
+
+パラメータは config.yaml から解決されるため、呼び出し時に長い YAML を貼る必要はない。
+一時的に上書きしたいときだけ `max_iterations=2` のように添える。
 
 ### C-3. 実行中に観察すべきもの
 
@@ -282,20 +269,26 @@ claude -p "/skill-evolve を実行: target=$TARGET_SKILL/SKILL.md, \
 
 実行を止めて手動で介入すべきケース:
 
-1. **validation スコアが baseline を下回った** → Step 8 のロールバックが発動しているはず。発動していなければバグ。手動で `baseline.md` から戻す
-2. **同じ編集案が 3 イテレーション連続で却下されている** → permanent buffer に手動昇格
+1. **validation スコアが baseline を下回った** → Step 8 のロールバックが発動しているはず。発動していなければバグ。手動で `assets/baseline.md` から戻す
+2. **同じ編集案が 3 イテレーション連続で却下されている** → `scripts/skill-evolve promote <name>` で候補を確認し、permanent buffer に手動昇格
 3. **選手レポートに「指示が矛盾している」が頻出** → 本ループを止めて Step 0a(description ↔ body 整合)を再点検
 
 ---
 
 ## Phase D: 結果の解釈と次アクション
 
-### D-1. changelog.md を読む
+### D-1. 静的チェック → changelog を読む
 
-実行終了後、以下を確認:
+まず CLI で機械的に検査できるものを済ませる:
+
+```bash
+/path/to/skill-evolve/scripts/skill-evolve check <対象skill名>
+```
+
+`check` は「frontmatter 改変」「baseline 比 +50 行超の肥大化」「500 行超え」「保険的表現の混入」を検出する。**警告ゼロでも changelog は必ず読む**(スコア改善の裏の質的劣化は機械では見えない)。
 
 ```
-$TARGET_SKILL/.skill-opt/changelog.md
+.claude/skill-evolve/targets/<name>/assets/changelog.md
 ```
 
 確認ポイント:
@@ -310,35 +303,29 @@ $TARGET_SKILL/.skill-opt/changelog.md
 特に確認すべき点:
 
 - 編集が **局所修正** に留まっているか(構造を書き換える大変更は禁止)
-- frontmatter に変更がないか(コーチは frontmatter を触ってはいけない)
+- frontmatter に変更がないか(`check` が検出するが、目視でも確認)
 - 過剰な抽象化や「念のため」追加が混ざっていないか(肥大化バイアス)
 
-問題があれば該当編集を手で revert し、`rejection-buffer-permanent.yaml` の `coach_instruction` に「以降この種の編集禁止」を明記。
+問題があれば該当編集を手で revert し、`assets/rejection-buffer-permanent.yaml` の `coach_instruction` に「以降この種の編集禁止」を明記。
 
 ### D-3. 棄却バッファの昇格
 
-実行終了時、`rejection-buffer-run.yaml` を眺めて昇格判定:
+候補抽出は CLI がやる。**判断だけが人間の仕事**:
 
-```yaml
-# rejection-buffer-permanent.yaml への追記例
-promoted_patterns:
-  - id: perm-001
-    promoted_at: 2026-06-09
-    pattern_name: "全件強制読み"
-    representative_edit: |
-      op: add
-      target: ワークフロー冒頭
-      after: 必ず Read で全件確認
-    evidence_count: 3
-    structural_reason: |
-      短中規模スキルでは tool_economy を悪化させ改善を打ち消す
-    coach_instruction: |
-      コーチへの恒久指示: 全件強制読み系の提案は禁止。
-      Grep で絞り込む方針を優先。
+```bash
+/path/to/skill-evolve/scripts/skill-evolve promote <対象skill名>
 ```
 
-> [!important] 昇格は手動で OK
-> 自動昇格ロジックを組み込むと判断ミスが恒久ルール化する。**人間が読んで明示的に判断する** のが安全。
+`promote` は全 run の rejection-buffer-run.yaml を横断して「類似編集案が 3 回以上却下されたパターン」と「structural テーマ」を列挙し、permanent buffer への追記スケルトンを出力する。人間はそれを読んで:
+
+1. 本当に恒久ルール化してよいか判断(3 回却下でも偶然のことがある)
+2. OK なら出力スケルトンを `assets/rejection-buffer-permanent.yaml` に貼って `coach_instruction` を仕上げる
+3. 同ドメインの複数スキルに共通するパターンなら、`assets/` ではなく `.claude/skill-evolve/shared/<domain>.yaml` に書き、各 target の `config.yaml` の `shared_permanent_buffers` に登録する
+
+> [!important] 昇格の最終判断は必ず人間
+> 自動昇格ロジックを組み込むと判断ミスが恒久ルール化する。CLI は候補を出すだけ。
+
+なお `coach_instruction` の単一情報源は permanent buffer であり、**coach_meta_prompt.md への転記は不要**(コーチ起動契約が毎回 buffer 全文を読む)。coach_meta_prompt.md を触るのは「ドメイン前提そのものが変わったとき」だけ。
 
 ### D-4. 次の運用サイクル
 
@@ -346,13 +333,22 @@ promoted_patterns:
 - **採用編集ゼロで終了** → 構造設計に問題あり。手動チューニングに戻る
 - **大幅改善** → 同じ対象スキルを別モデルで実行して転移性確認
 
+複数対象を運用しているときの全体把握は:
+
+```bash
+/path/to/skill-evolve/scripts/skill-evolve status
+```
+
+target ごとの pilot 状態・run 数・最終実行日・permanent buffer / structural_defects 件数を一覧できる。「structural_defects が 3 件以上」の target が手動再編成の順番待ちリストになる。
+
 ---
 
-## 手作業を減らす裏技的 Tips
+## 手作業を減らす Tips
 
-「人間がやるべき」と言っても、毎回ゼロから書くのは消耗する。**「人間が判断しやすい状態」まで自動で持っていく**のが王道。以下、実戦で効くショートカット集。
+「人間がやるべき」と言っても、毎回ゼロから書くのは消耗する。**「人間が判断しやすい状態」まで自動で持っていく**のが王道。
+(旧版にあった「Red flags 静的チェック」「共有バッファの symlink 配布」「メタプロンプト自動再生成」は、それぞれ `check` コマンド・`shared/` 機構・転記廃止により不要になった)
 
-### 裏技 1: test_cases を「過去ログ」から半自動生成
+### Tip 1: test_cases を「過去ログ」から半自動生成
 
 ゼロから test_cases を書こうとすると筆が止まる。代わりに既に手元にある資産を流用:
 
@@ -368,7 +364,7 @@ claude -p "以下の PR コメント群から、test_cases.md の case 雛形を
 
 ポイント: **生成されたケースを「そのまま使わず、人間が 5 分眺めて 1〜2 個修正する」** のが最速。LLM が生成したものをゼロから書き直すより、80% できているものを直す方が遥かに速い。
 
-### 裏技 2: 「直感採点」を 2 軸スプレッドシート化
+### Tip 2: 「直感採点」を 2 軸スプレッドシート化
 
 採点 vs 直感の突合は表で書くと面倒。代わりに **「OK っぽさ」を 1〜5 で先に書いて、後で μ_f と並べる**:
 
@@ -381,7 +377,7 @@ claude -p "以下の PR コメント群から、test_cases.md の case 雛形を
 
 第一印象を先に書いておくと、μ_f を見たあとの「後出しジャンケン」を防げる(これは自分の直感を歪める最大の罠)。
 
-### 裏技 3: 採点の "ブレ" を早期検出する自動チェック
+### Tip 3: 採点の "ブレ" を早期検出する自動チェック
 
 同じ出力を 3 回採点させて、スコアがブレる項目を特定:
 
@@ -399,56 +395,13 @@ jq -s '[.[].rubric_scores] | transpose | map({item: .[0].id, scores: map(.score)
 
 ブレている rubric 項目は judgemental(主観的)なので、**判定基準を二者択一化** する。例えば「OK/部分的/×」の 3 段階を「○/×」に圧縮。
 
-### 裏技 4: コーチへのメタプロンプトを「却下バッファから自動再生成」
-
-`coach_meta_prompt.md` を手で書き直すのは面倒。代わりに **却下バッファを LLM に読ませて差分追記** させる:
-
-```bash
-claude -p "以下の coach_meta_prompt_v_previous.md と
-            rejection-buffer-permanent.yaml を読んで、
-            「コーチが繰り返しがちな失敗パターン」を 3 つ抽出して、
-            メタプロンプトの『過去の学び』セクションに追記する形で
-            coach_meta_prompt_v_next.md を出力して。
-            ただし既存セクションは絶対に書き換えないこと。" \
-  < /dev/null > .skill-opt/coach_meta_prompt_v_next.md
-
-# 出力を眺めて 30 秒で OK/NG を判断
-```
-
-**重要**: 出力を読まずに上書きしないこと。LLM は容易に既存ルールを「整理」と称して書き換える。
-
-### 裏技 5: 「Red flags 検出」を pre-commit hook で半自動化
-
-採用編集の妥当性チェックを毎回手作業でやるのは続かない。`.skill-opt/changelog.md` への追記時に **静的チェックを走らせる**:
-
-```bash
-# scripts/check_skill_diff.sh
-#!/bin/bash
-DIFF=$(git diff HEAD~1 -- .claude/skills/*/SKILL.md)
-
-# Red flag パターン
-echo "$DIFF" | grep -E "^\+.*(frontmatter|description:|allowed-tools:)" && {
-  echo "🚨 frontmatter 改変を検出"; exit 1
-}
-
-# 行数増加が +50 行を超える編集は人間レビュー必須
-ADDED=$(echo "$DIFF" | grep -c "^+")
-DELETED=$(echo "$DIFF" | grep -c "^-")
-NET=$((ADDED - DELETED))
-[ $NET -gt 50 ] && { echo "🚨 肥大化警報: +$NET 行"; exit 1; }
-
-echo "✅ 静的 Red flags パスしました"
-```
-
-これで毎回の changelog レビューが「警告が出たときだけ人間が見る」に変わる。
-
-### 裏技 6: 「並列実行 + 通知 + 別作業」で待ち時間を消す
+### Tip 4: 「並列実行 + 通知 + 別作業」で待ち時間を消す
 
 本ループは 1〜2 時間かかる。これを観察し続けるのは時間の無駄:
 
 ```bash
 # バックグラウンド起動 + 終了通知
-claude -p "/skill-evolve <設定>" > /tmp/skill-evolve-$$.log 2>&1 &
+claude -p "/skill-evolve target=<対象skill名>" > /tmp/skill-evolve-$$.log 2>&1 &
 PID=$!
 
 # 完了したら通知(macOS)
@@ -459,41 +412,24 @@ PID=$!
 
 Claude Code から起動するなら `run_in_background: true` で同じことができる。**観察するな、通知を待て**。
 
-### 裏技 7: pilot を「過去の本ループログ」から複製
+### Tip 5: pilot を「過去の本ループログ」から複製
 
 2 個目以降の対象スキルで pilot をゼロから書くのは消耗。**既に成功している pilot を雛形にコピーして diff 修正**:
 
 ```bash
-# 既存 pilot を雛形に
-NEW_SKILL=review-fooo
-cp -r .claude/skills/review-bar/.skill-opt/feedback_spec.md \
-      .claude/skills/$NEW_SKILL/.skill-opt/feedback_spec.md
+# 既存 target の feedback_spec を雛形に
+NEW=review-fooo
+cp .claude/skill-evolve/targets/review-bar/assets/feedback_spec.md \
+   .claude/skill-evolve/targets/$NEW/assets/feedback_spec.md
 
 # 雛形 vs 新スキルの差分を AI に拾わせる
 claude -p "次のスキル間の差分を踏まえて、feedback_spec.md を新スキル用に書き換えて。
             ただし [critical] の数と weight 構造は維持すること:
             旧: <.claude/skills/review-bar/SKILL.md>
-            新: <.claude/skills/$NEW_SKILL/SKILL.md>"
+            新: <.claude/skills/$NEW/SKILL.md>"
 ```
 
-### 裏技 8: permanent buffer の「派生スキルへの自動展開」
-
-ドメインが似ている対象スキル間で permanent buffer は共有できる。手作業コピーは漏れるので **共通バッファを `symlink` で配る**:
-
-```bash
-# プロジェクト共通バッファ
-mkdir -p .claude/shared/skill-opt-permanent
-
-# 各対象スキルへ symlink で配布
-for SKILL in review-error review-tx review-batch; do
-  ln -sf ../../../shared/skill-opt-permanent/$SKILL-domain.yaml \
-        .claude/skills/$SKILL/.skill-opt/rejection-buffer-permanent.yaml
-done
-```
-
-注意: symlink を採用すると 1 つのスキルが書き込んだ permanent ルールが全スキルに波及する。**ドメインが本当に同じか** を確認してから使うこと。
-
-### 裏技 9: ヘッドレス実行でナイトリー回す
+### Tip 6: ヘッドレス実行でナイトリー回す
 
 頭打ち到達後の「3 ヶ月放置 → 再実行」を忘れがちなら cron で:
 
@@ -501,15 +437,15 @@ done
 # 月次で全対象スキルに skill-evolve を回す
 # crontab -e
 0 3 1 * * cd /path/to/project && \
-  for SKILL in $(ls .claude/skills/ | grep -v skill-evolve); do \
-    claude -p "/skill-evolve target=.claude/skills/$SKILL/SKILL.md ..." \
-      >> .skill-opt/monthly-$(date +%Y-%m).log 2>&1; \
+  for T in $(ls .claude/skill-evolve/targets/); do \
+    claude -p "/skill-evolve target=$T で本ループを実行" \
+      >> .claude/skill-evolve/monthly-$(date +\%Y-\%m).log 2>&1; \
   done
 ```
 
 ただし **採用結果のレビュー(Phase D)は人間が朝イチで実施**。レビューなしの自動マージは厳禁。
 
-### 裏技 10: 「失敗例 vs 成功例」を 1 ファイルにまとめて素材化
+### Tip 7: 「失敗例 vs 成功例」を 1 ファイルにまとめて素材化
 
 複数回実行すると、changelog に「採用 / 却下 / ロールバック」が混在する。これを **クラスタリングして再利用素材化**:
 
@@ -517,37 +453,15 @@ done
 claude -p "次の changelog.md と rejection-buffer-permanent.yaml を読んで、
             このスキルに固有の『効く編集の特徴』と『効かない編集の特徴』を
             それぞれ 3 パターンずつ抽出して。
-            出力先: .skill-opt/patterns_summary.md" \
-  < .skill-opt/changelog.md
+            出力先: .claude/skill-evolve/targets/<name>/assets/patterns_summary.md" \
+  < .claude/skill-evolve/targets/<name>/assets/changelog.md
 ```
 
 これは次の対象スキルの初期メタプロンプト材料になる。**1 つのスキルでの学びを次に転用する** ための再資産化。
 
-### 裏技 11: 「セッション復帰」を transcript ファイルで担保
+### 絶対に手作業を残すべきもの
 
-1〜2 時間の実行は接続切れリスクがある。Claude Code の `transcript` を有効化:
-
-```bash
-# settings.json
-{
-  "saveTranscript": true,
-  "transcriptDir": "~/.claude/transcripts/skill-evolve"
-}
-```
-
-接続切れ後は最新 transcript から `/resume <transcript-id>` で再開。**「最初からやり直し」を防ぐ最低限の保険**。
-
-### Tips を全部使うと
-
-理論値で **手作業 7〜8 割減**。特に効くのは:
-
-- 裏技 1(test_cases 半自動生成) — 最初の壁を 1/3 に圧縮
-- 裏技 5(Red flags 静的チェック) — 毎回のレビューが 10 分 → 1 分
-- 裏技 6(並列実行 + 通知) — 観察コスト ゼロ
-
-逆に **絶対に手作業を残すべき** は:
-
-- 裏技 2(第一印象の事前記録) ← ここを LLM 化すると突合の意味が消える
+- Tip 2(第一印象の事前記録) ← ここを LLM 化すると突合の意味が消える
 - Phase D-3(permanent 昇格判定) ← ここの自動化が一番事故る
 
 ---
@@ -588,7 +502,7 @@ sonnet → opus 等でモデルを切り替えると、同じスキルでも μ_
 |---|---|
 | μ_f が変動的(同じ出力でも採点がブレる) | feedback_spec を見直し、判定基準を二者択一化 |
 | ミニバッチサイズが小さすぎてノイズ支配 | `n_minibatches` を減らす(4→2)or train を増やす |
-| コーチが train 過学習編集を出している | `coach_meta_prompt_v<N>.md` に「train 特定ケースを名指しした編集禁止」を追記 |
+| コーチが train 過学習編集を出している | `assets/coach_meta_prompt.md` に「train 特定ケースを名指しした編集禁止」を追記 |
 
 ### Q. validation で baseline を下回り続ける
 
@@ -608,8 +522,8 @@ sonnet → opus 等でモデルを切り替えると、同じスキルでも μ_
 
 **典型原因と対処**:
 
-- per-run buffer がリセットされていない → Step 0b の「先頭で空に初期化」が動いているか確認
-- permanent buffer に昇格させていない → Phase D-3 の手動昇格を実施
+- per-run buffer が run 開始時に新規作成されていない → Step 0b の run ディレクトリ作成が動いているか確認
+- permanent buffer に昇格させていない → `promote` で候補を確認し、Phase D-3 の手動昇格を実施
 
 ### Q. 選手レポートの不明瞭点が増えていく
 
@@ -633,33 +547,31 @@ sonnet → opus 等でモデルを切り替えると、同じスキルでも μ_
 
 ### Phase A: セットアップ
 
-- [ ] SKILL.md を `.claude/skills/skill-evolve/` にコピーした
-- [ ] 対象スキルディレクトリに `.skill-opt/` を作成した
-- [ ] baseline.md を保存した
-- [ ] permanent buffer ファイルを git 管理対象にした
-- [ ] per-run buffer を .gitignore に追加した
+- [ ] `scripts/skill-evolve install` を実施済み(マシンごとに 1 回)
+- [ ] `scripts/skill-evolve init <対象skill名>` を実行した
+- [ ] `.claude/skill-evolve/targets/<name>/` が生成されている
 
 ### Phase B: pilot
 
-- [ ] test_cases を最低 8 件用意した(`[critical]` 1〜3 個含む)
+- [ ] test_cases を pilot_mode 相当の件数用意した(`[critical]` 1〜3 個含む)
 - [ ] 境界ケースを 1 件以上含めた
 - [ ] 人間直感との一致率が 90% 以上
 - [ ] コーチ手動起動で編集案が妥当
 - [ ] コスト試算が予算内
-- [ ] feedback_spec.md / coach_meta_prompt.md / pilot_report.md を確定
+- [ ] feedback_spec.md / coach_meta_prompt.md / pilot_report.md を assets/ に確定
 
 ### Phase C: 本ループ
 
-- [ ] run_config.yaml を作成
+- [ ] `targets/<name>/config.yaml` を pilot 結果で調整した
 - [ ] 実行中シグナル(不明瞭点 / tool_uses 偏り / ゲート通過率 / validation 推移)を観察
 - [ ] 介入シグナルが出たら即停止
 
 ### Phase D: 結果解釈
 
+- [ ] `scripts/skill-evolve check <name>` が警告ゼロ
 - [ ] changelog.md を読んだ
 - [ ] 採用編集が局所修正に留まっているか確認
-- [ ] frontmatter に変更がないか確認
-- [ ] 棄却バッファの昇格判定(人間判断)を実施
+- [ ] `scripts/skill-evolve promote <name>` の候補に昇格判定(人間判断)を実施
 - [ ] 次サイクルの予定を立てた
 
 ---
@@ -672,9 +584,9 @@ sonnet → opus 等でモデルを切り替えると、同じスキルでも μ_
 
 ### Q2. test_cases に機密情報が含まれる場合は?
 
-- `.gitignore` に `test_cases.md` を追加(対象プロジェクト内に閉じる)
+- `.gitignore` に `.claude/skill-evolve/targets/<name>/tests/` を追加(対象プロジェクト内に閉じる)
 - もしくは fixtures をマスキング済みデータで作る
-- `examples/` ディレクトリごと別の private リポジトリに切り出す運用も可
+- `tests/` ディレクトリごと別の private リポジトリに切り出す運用も可
 
 ### Q3. 1 回の実行にどれくらい時間がかかる?
 
@@ -707,6 +619,7 @@ skill-evolve 本体は「subagent dispatch ができる + ファイル I/O が�
 
 ## 関連ドキュメント
 
-- [README.md](./README.md) — 概念 / 処理フロー / 詳細説明
-- [SKILL.md](./SKILL.md) — スキル本体(`.claude/skills/skill-evolve/` に配置するファイル)
+- [README.md](./README.md) — 背景 / キーアイデア / 位置づけ
+- [SKILL.md](./SKILL.md) — ワークフロー仕様の単一情報源
+- [references/](./references/) — 起動契約 / データフォーマット / Red flags 全表
 - [examples/pilot-template.md](./examples/pilot-template.md) — pilot 起動キットの汎用テンプレート
