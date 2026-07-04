@@ -1,6 +1,5 @@
-# per-run skill-opt artifacts (transient; regenerated each run)
-.skill-opt/rejection-buffer-run.yaml
-.skill-opt/.tmp-*/
+# skill-evolve per-run データ(恒久資産 assets/ tests/ はコミット対象)
+.claude/skill-evolve/targets/*/runs/
 
 # OS / editor
 .DS_Store

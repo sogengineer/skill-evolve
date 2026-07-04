@@ -12,7 +12,15 @@
 2. **test_cases の最小セット**を作って、後段の本ループが回せる粒度にする
 3. **コーチへの初期メタプロンプト**を `coach_meta_prompt.md` として用意する
 
-これらが揃って初めて、Step 0 以降の本ループに進める。
+これらが揃って初めて、Step 0 以降の本ループに進める。成果物の置き場所は
+すべて `scripts/skill-evolve init <対象skill名>` が生成する
+`.claude/skill-evolve/targets/<対象skill名>/` 配下(以下 `<target>` と表記):
+
+| 成果物 | 置き場所 |
+|---|---|
+| feedback_spec.md / coach_meta_prompt.md / pilot_report.md | `<target>/assets/` |
+| test_cases.md | `<target>/tests/` |
+| fixtures | `<target>/tests/fixtures/case-XX/` |
 
 ---
 
@@ -65,7 +73,7 @@ rubric:
     weight: 0.4
 
 scoring:
-  precision: (Σ achieved_weight) / (Σ all_weight)
+  score: (Σ achieved_weight) / (Σ all_weight) × 100   # 0〜100。acceptance_margin と同じ単位
   pass_critical: 全 [critical] が ○ なら ○、1つでも × / 部分的 なら ×
 ```
 
@@ -84,7 +92,7 @@ scoring:
 実際の fixtures は別途、対象ドメインの本物 or 合成データで構築する必要がある。以下は **構造のテンプレート**。
 
 > [!note] fixtures の置き場所
-> 推奨: `examples/<target-skill-name>-pilot/fixtures/case-XX/` 配下に入力データを配置。
+> `<target>/tests/fixtures/case-XX/` 配下に入力データを配置。
 > 1 ケース 1 ディレクトリで完結する小さな compound にする。
 
 ### case-01 [train] — <代表的な成功パターン>
@@ -126,6 +134,9 @@ scoring:
 
 ## 3. コーチへの初期メタプロンプト(coach_meta_prompt.md)
 
+[coach_meta_prompt_template.md](./coach_meta_prompt_template.md) を `<target>/assets/coach_meta_prompt.md` に
+複製して埋める(`init` が複製までは済ませている)。書くのは **ドメイン前提とプロジェクト固有の禁止事項だけ**:
+
 ```markdown
 # Coach Meta Prompt
 
@@ -140,13 +151,13 @@ scoring:
 - 既存のチェックリストや見出し構造は維持する
 - 新規セクションを追加するときは「いつ参照するか」のトリガー条件を明示
 
-## 過去の学び(必要に応じて追記される)
-- (Step 9 で `coach_instruction` が permanent buffer から昇格してきたものをここに追記)
-
 ## 禁止事項
 - frontmatter (description, allowed-tools 等) の書き換え
 - pilot 段階で確定した rubric 自体への言及・修正提案
 ```
+
+「効かない編集パターン」(`coach_instruction`)はここに書かない。単一情報源は
+`rejection-buffer-permanent.yaml` であり、コーチ起動契約が毎回 buffer 全文を読む。
 
 ---
 

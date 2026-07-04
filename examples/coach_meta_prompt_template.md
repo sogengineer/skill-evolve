@@ -4,7 +4,9 @@ Step -1 pilot で確定させる `coach_meta_prompt.md` の汎用雛形。
 **コーチ subagent は毎イテレーション、このメタプロンプトを最優先で読む。**
 
 > 共通の質的判断シグナル基準(数値付きヒューリスティック、強制 4 項目、自己診断チェック)は
-> SKILL.md 本体の「コーチ subagent 起動契約」節に集約されている。
+> references/contracts.md の「コーチ subagent 起動契約」に集約されている。
+> また `coach_instruction`(恒久禁止ルール)の単一情報源は `rejection-buffer-permanent.yaml` であり、
+> コーチ起動契約が毎回 buffer 全文を渡すため、**本ファイルへの転記はしない**(二重管理の禁止)。
 > 本ファイルは **ドメイン依存の前提とプロジェクト固有の禁止事項** だけを書く。
 
 ---
@@ -21,38 +23,19 @@ Step -1 pilot で確定させる `coach_meta_prompt.md` の汎用雛形。
 
 ## 2. プロジェクト固有の禁止事項
 
-SKILL.md 本体の共通禁止事項(frontmatter 改変、rubric 自体への言及、全書き換え 等)に加えて、
+references/contracts.md の共通禁止事項(frontmatter 改変、rubric 自体への言及、全書き換え 等)に加えて、
 本対象スキルでは次を恒久的に禁止する:
 
 - <例: 「念のため X を確認すること」系の保険的追加は禁止(対象スキルは既に簡潔さを優先する設計)>
 - <例: バージョン番号や日付の固定値を埋め込む編集は禁止(自動的に陳腐化する)>
 - <例: コマンド例を追加する場合は必ず期待出力もセットで(コマンド単独追加は禁止)>
 
-(初回は空でよい。permanent buffer 昇格や Phase D レビューでパターンが見えたら追記する)
+(初回は空でよい。Phase D レビューで「ドメイン前提レベルの」パターンが見えたら追記する。
+個別の「効かない編集パターン」は permanent buffer の `coach_instruction` に書き、ここには書かない)
 
 ---
 
-## 3. 過去の学び(permanent buffer 連動)
-
-(現状は手動で同期。Step 9 で permanent buffer に昇格した `coach_instruction` を
-ここに転記する運用。1 ファイル固定方式)
-
-### 構造欠陥として昇格済みのテーマ(コーチは触らない)
-
-<!-- STRUCTURAL-DEFECTS:START -->
-(初回は空。リフレクタが `structure_defect_label: structural` と診断したテーマが昇格すると、
-ここに `pattern_name` と「なぜ局所修正では効かないか」の説明が追記される)
-<!-- STRUCTURAL-DEFECTS:END -->
-
-### 効かないと判明した編集パターン(再提案禁止)
-
-<!-- REJECTED-PATTERNS:START -->
-(初回は空。permanent buffer の `coach_instruction` フィールドから転記)
-<!-- REJECTED-PATTERNS:END -->
-
----
-
-## 4. ドメイン固有の rubric 解釈ヒント(任意)
+## 3. ドメイン固有の rubric 解釈ヒント(任意)
 
 feedback_spec.md に書かれた rubric の判定文言について、コーチが誤読しやすいニュアンスがあれば
 ここに 1〜3 行で書く。
@@ -65,9 +48,9 @@ feedback_spec.md に書かれた rubric の判定文言について、コーチ�
 
 ---
 
-## 5. 自己診断補足(任意)
+## 4. 自己診断補足(任意)
 
-SKILL.md 本体の自己診断チェックに加えて、本対象スキル固有のチェック項目があれば追記する。
+references/contracts.md の自己診断チェックに加えて、本対象スキル固有のチェック項目があれば追記する。
 
 例:
 - [ ] 編集案が <ドメイン固有の慣習> に違反していないか

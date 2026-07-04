@@ -1,0 +1,369 @@
+#!/usr/bin/env bash
+# skill-evolve 運用 CLI
+#
+# 定型作業(scaffold / 一覧 / 静的チェック / 昇格候補抽出)を引き取る。
+# 判断(rubric 起草・直感突合・編集レビュー・昇格の最終判断)は人間の仕事のまま。
+#
+# 使い方:
+#   skill-evolve install [--copy]     スキルを ~/.claude/skills/ に配置(マシンごとに 1 回)
+#   skill-evolve init <skill-name>    対象スキルの状態ディレクトリを scaffold(プロジェクトで実行)
+#   skill-evolve status               全対象スキルの運用状態を一覧
+#   skill-evolve check <skill-name>   採用編集の静的 Red flags チェック
+#   skill-evolve promote <skill-name> permanent buffer への昇格候補を抽出(判断は人間)
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(dirname "$SCRIPT_DIR")"
+STATE_REL=".claude/skill-evolve"
+
+die() { echo "エラー: $*" >&2; exit 1; }
+info() { echo "  $*"; }
+
+project_root() {
+  git rev-parse --show-toplevel 2>/dev/null || pwd
+}
+
+usage() {
+  sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  exit "${1:-0}"
+}
+
+# ---------------------------------------------------------------- install
+cmd_install() {
+  local mode="symlink"
+  [ "${1:-}" = "--copy" ] && mode="copy"
+
+  local dest="$HOME/.claude/skills/skill-evolve"
+  mkdir -p "$HOME/.claude/skills"
+
+  if [ -e "$dest" ] && [ ! -L "$dest" ] && [ "$mode" = "symlink" ]; then
+    die "$dest に実体ディレクトリが存在します。中身を確認して手動で退避してから再実行してください"
+  fi
+
+  if [ "$mode" = "symlink" ]; then
+    ln -sfn "$REPO_DIR" "$dest"
+    echo "✅ symlink を作成しました: $dest -> $REPO_DIR"
+    echo "   以降は本リポジトリで git pull するだけで全プロジェクトに更新が届きます"
+  else
+    [ -L "$dest" ] && rm "$dest"
+    mkdir -p "$dest"
+    if command -v rsync >/dev/null 2>&1; then
+      rsync -a --delete --exclude .git "$REPO_DIR/" "$dest/"
+    else
+      cp -R "$REPO_DIR/." "$dest/"
+      rm -rf "$dest/.git"
+    fi
+    echo "✅ コピーを配置しました: $dest"
+    echo "   更新時は再度 install --copy を実行してください"
+  fi
+}
+
+# ---------------------------------------------------------------- init
+cmd_init() {
+  local name="${1:-}"
+  [ -n "$name" ] || die "対象スキル名を指定してください: skill-evolve init <skill-name>"
+
+  local root; root="$(project_root)"
+  local skill_src="$root/.claude/skills/$name/SKILL.md"
+  [ -f "$skill_src" ] || die "対象スキルが見つかりません: $skill_src"
+
+  local state="$root/$STATE_REL"
+  local target="$state/targets/$name"
+
+  echo "scaffold: $target"
+  mkdir -p "$target/assets" "$target/tests/fixtures" "$target/runs" "$state/shared"
+
+  # プロジェクト共通デフォルト(初回のみ)
+  if [ ! -f "$state/config.yaml" ]; then
+    cat > "$state/config.yaml" <<'EOF'
+defaults:
+  pilot_mode: minimal        # full | minimal
+  max_iterations: 2          # full なら 3
+  edit_budget: 4             # 学習率。アブレーションでの最適値
+  acceptance_margin: 5       # validation 改善がこのポイント以上で採用
+  n_minibatches: 2           # full なら 4
+EOF
+    info "作成: $STATE_REL/config.yaml(プロジェクト共通デフォルト)"
+  fi
+
+  # target 設定
+  if [ ! -f "$target/config.yaml" ]; then
+    cat > "$target/config.yaml" <<EOF
+skill_path: .claude/skills/$name/SKILL.md   # プロジェクトルート相対
+# 共通デフォルト(.claude/skill-evolve/config.yaml)を上書きしたい項目だけ書く
+# pilot_mode: full
+# max_iterations: 3
+# n_minibatches: 4
+
+shared_permanent_buffers: []   # .claude/skill-evolve/shared/ 配下のファイル名を列挙
+EOF
+    info "作成: targets/$name/config.yaml"
+  fi
+
+  # 恒久資産
+  if [ ! -f "$target/assets/baseline.md" ]; then
+    cp "$skill_src" "$target/assets/baseline.md"
+    info "作成: assets/baseline.md(起点バックアップ)"
+  fi
+  if [ ! -f "$target/assets/changelog.md" ]; then
+    printf '# Changelog — %s\n\n(採用編集が run ごとに追記される。形式は references/formats.md)\n' "$name" \
+      > "$target/assets/changelog.md"
+    info "作成: assets/changelog.md"
+  fi
+  if [ ! -f "$target/assets/rejection-buffer-permanent.yaml" ]; then
+    cat > "$target/assets/rejection-buffer-permanent.yaml" <<'EOF'
+# 恒久的失敗パターン(削除厳禁)。形式は references/formats.md
+promoted_patterns: []
+structural_defects: []
+EOF
+    info "作成: assets/rejection-buffer-permanent.yaml"
+  fi
+  if [ ! -f "$target/assets/coach_meta_prompt.md" ]; then
+    if [ -f "$REPO_DIR/examples/coach_meta_prompt_template.md" ]; then
+      cp "$REPO_DIR/examples/coach_meta_prompt_template.md" "$target/assets/coach_meta_prompt.md"
+    else
+      printf '# Coach Meta Prompt\n\n(examples/coach_meta_prompt_template.md を参照して埋める)\n' \
+        > "$target/assets/coach_meta_prompt.md"
+    fi
+    info "作成: assets/coach_meta_prompt.md(雛形。Phase B で埋める)"
+  fi
+
+  if [ ! -f "$target/assets/feedback_spec.md" ]; then
+    cat > "$target/assets/feedback_spec.md" <<'EOF'
+# feedback_spec — μ_f(採点関数)仕様
+
+<!-- 雛形。Phase B(pilot)で確定させる。書き方: examples/pilot-template.md の 1 節 -->
+<!-- スコアは 0〜100(rubric 加重達成率 × 100)。acceptance_margin と同じ単位 -->
+
+input:
+  - <対象スキルへの入力(ファイル一覧、プロンプト、コンテキスト等)>
+  - <期待される結果(ground truth)>
+
+expected_output_shape:
+  - <出力の構造仕様(テーブル、JSON、自由記述 etc.)>
+
+rubric:
+  - id: r1
+    text: "[critical] <最低ラインを 1 文で記述>"
+    weight: 1.0
+  - id: r2
+    text: "<通常要件>"
+    weight: 0.8
+
+scoring:
+  score: (Σ achieved_weight) / (Σ all_weight) × 100   # 0〜100
+  pass_critical: 全 [critical] が ○ なら ○、1つでも × / 部分的 なら ×
+EOF
+    info "作成: assets/feedback_spec.md(雛形。Phase B で確定)"
+  fi
+
+  # test_cases 雛形
+  if [ ! -f "$target/tests/test_cases.md" ]; then
+    cat > "$target/tests/test_cases.md" <<EOF
+# Test Cases for $name
+
+<!-- 形式の正本: references/formats.md / 書き方: examples/pilot-template.md -->
+<!-- minimal: 6 ケース(train 4 / val 2) full: 12 ケース(train 8 / val 4) -->
+
+## case-01 [train]
+### prompt
+<対象スキルを subagent に渡し、このプロンプトを実行させる。
+ 入力データが必要なら tests/fixtures/case-01/ に置いてパスを明示>
+
+### rubric
+- [critical] <最低ライン要件>
+- <通常要件>
+
+## case-02 [validation]
+### prompt
+<train とは別の入力(hold-out)>
+
+### rubric
+- [critical] <最低ライン要件>
+- <通常要件>
+EOF
+    info "作成: tests/test_cases.md(雛形。Phase B で埋める)"
+  fi
+
+  # gitignore(runs/ だけを除外)
+  local ignore_rule="$STATE_REL/targets/*/runs/"
+  if [ ! -f "$root/.gitignore" ] || ! grep -qxF "$ignore_rule" "$root/.gitignore"; then
+    { echo ""; echo "# skill-evolve per-run データ(恒久資産 assets/ tests/ はコミット対象)"; \
+      echo "$ignore_rule"; } >> "$root/.gitignore"
+    info "追記: .gitignore に $ignore_rule"
+  fi
+
+  echo "✅ 完了。次は pilot(USAGE.md Phase B): tests/test_cases.md と assets/ の 3 ファイルを確定させる"
+}
+
+# ---------------------------------------------------------------- status
+cmd_status() {
+  local root; root="$(project_root)"
+  local targets_dir="$root/$STATE_REL/targets"
+  [ -d "$targets_dir" ] || die "$STATE_REL/targets/ がありません。まず skill-evolve init <skill-name> を実行してください"
+
+  printf '%-24s %-7s %-5s %-14s %-5s %-4s\n' "TARGET" "PILOT" "RUNS" "LAST-RUN" "PERM" "SD"
+  local t name pilot runs last perm sd
+  for t in "$targets_dir"/*/; do
+    [ -d "$t" ] || continue
+    name="$(basename "$t")"
+
+    if [ -s "$t/assets/feedback_spec.md" ] && [ -s "$t/assets/pilot_report.md" ]; then
+      pilot="ok"
+    else
+      pilot="--"
+    fi
+
+    runs=$(find "$t/runs" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
+    last=$(find "$t/runs" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1 | xargs -I{} basename {} 2>/dev/null || true)
+    [ -n "$last" ] || last="--"
+
+    perm=$(grep -c 'id: *perm-' "$t/assets/rejection-buffer-permanent.yaml" 2>/dev/null || true)
+    sd=$(grep -c 'id: *sd-' "$t/assets/rejection-buffer-permanent.yaml" 2>/dev/null || true)
+
+    printf '%-24s %-7s %-5s %-14s %-5s %-4s' "$name" "$pilot" "$runs" "$last" "${perm:-0}" "${sd:-0}"
+    if [ "${sd:-0}" -ge 3 ] 2>/dev/null; then
+      printf '  ⚠ structural_defects>=3: 手動再編成を推奨'
+    fi
+    printf '\n'
+  done
+  echo ""
+  echo "PILOT: assets/feedback_spec.md + pilot_report.md の有無 / PERM: 昇格済みパターン数 / SD: structural_defects 数"
+}
+
+# ---------------------------------------------------------------- check
+cmd_check() {
+  local name="${1:-}"
+  [ -n "$name" ] || die "対象スキル名を指定してください: skill-evolve check <skill-name>"
+
+  local root; root="$(project_root)"
+  local target="$root/$STATE_REL/targets/$name"
+  [ -d "$target" ] || die "targets/$name がありません。先に init を実行してください"
+
+  local skill_rel skill baseline
+  skill_rel="$(awk -F': *' '$1=="skill_path"{sub(/ *#.*$/,"",$2); print $2}' "$target/config.yaml")"
+  skill="$root/$skill_rel"
+  baseline="$target/assets/baseline.md"
+  [ -f "$skill" ] || die "skill_path が不正です: $skill"
+  [ -f "$baseline" ] || die "baseline がありません: $baseline"
+
+  local flags=0
+
+  # 1. frontmatter 改変(コーチ禁止事項)
+  local fm_now fm_base
+  fm_now="$(awk '/^---$/{n++; next} n==1{print} n>=2{exit}' "$skill")"
+  fm_base="$(awk '/^---$/{n++; next} n==1{print} n>=2{exit}' "$baseline")"
+  if [ "$fm_now" != "$fm_base" ]; then
+    echo "🚨 frontmatter が baseline から変更されています(コーチの絶対禁止事項)"
+    diff <(echo "$fm_base") <(echo "$fm_now") | sed 's/^/     /' || true
+    flags=$((flags + 1))
+  fi
+
+  # 2. 肥大化: baseline 比 +50 行超
+  local lines_now lines_base net
+  lines_now=$(wc -l < "$skill" | tr -d ' ')
+  lines_base=$(wc -l < "$baseline" | tr -d ' ')
+  net=$((lines_now - lines_base))
+  if [ "$net" -gt 50 ]; then
+    echo "🚨 肥大化警報: baseline 比 +${net} 行(+50 行超は人間レビュー必須)"
+    flags=$((flags + 1))
+  fi
+
+  # 3. 総行数 500 行超(delete 優先ゾーン)
+  if [ "$lines_now" -gt 500 ]; then
+    echo "⚠  総行数 ${lines_now} 行(500 行超: add 厳審査 / delete 優先のゾーン)"
+  fi
+
+  # 4. 追加行に保険的表現(肥大化バイアスの典型シグナル)
+  local bloat
+  bloat=$(diff "$baseline" "$skill" | grep '^>' | grep -nE '念のため|必ず.*(確認|チェック)|もし.*なら.*こともできます' || true)
+  if [ -n "$bloat" ]; then
+    echo "⚠  追加行に保険的表現を検出(肥大化バイアスの疑い):"
+    echo "$bloat" | sed 's/^/     /'
+  fi
+
+  if [ "$flags" -gt 0 ]; then
+    echo "❌ 静的 Red flags: ${flags} 件。Phase D-2 で該当編集の revert を検討してください"
+    exit 1
+  fi
+  echo "✅ 静的 Red flags なし(baseline 比 ${net} 行 / 総 ${lines_now} 行)。changelog の質的レビューは別途実施のこと"
+}
+
+# ---------------------------------------------------------------- promote
+cmd_promote() {
+  local name="${1:-}"
+  [ -n "$name" ] || die "対象スキル名を指定してください: skill-evolve promote <skill-name>"
+
+  local root; root="$(project_root)"
+  local target="$root/$STATE_REL/targets/$name"
+  [ -d "$target" ] || die "targets/$name がありません。先に init を実行してください"
+
+  local bufs
+  bufs=$(find "$target/runs" -mindepth 2 -maxdepth 2 -name 'rejection-buffer-run.yaml' 2>/dev/null | sort)
+
+  echo "== 昇格候補の抽出(判断は人間が行う。自動昇格はしない)=="
+  echo ""
+
+  if [ -z "$bufs" ]; then
+    echo "run buffer が見つかりません(まだ run が無いか、却下ゼロ)"
+  else
+    echo "-- 全 run 横断の却下パターン(op|target 単位の頻度。3 回以上が昇格候補)--"
+    # shellcheck disable=SC2086
+    awk '
+      /^[[:space:]]*- op:/    { op=$0; sub(/^[[:space:]]*- op:[[:space:]]*/, "", op) }
+      /^[[:space:]]*target:/  { t=$0;  sub(/^[[:space:]]*target:[[:space:]]*/, "", t)
+                                if (op != "") { count[op " | " t]++; op="" } }
+      END { for (k in count) printf "%3d 回  %s\n", count[k], k }
+    ' $bufs | sort -rn | while IFS= read -r line; do
+      n=$(echo "$line" | awk '{print $1}')
+      if [ "$n" -ge 3 ] 2>/dev/null; then
+        echo "  🔺 $line   ← 昇格候補"
+      else
+        echo "     $line"
+      fi
+    done
+    echo ""
+    echo "-- 昇格スケルトン(assets/rejection-buffer-permanent.yaml の promoted_patterns に貼って仕上げる)--"
+    cat <<'EOF'
+  - id: perm-XXX
+    promoted_at: <today>
+    pattern_name: "<名前付きパターン>"
+    representative_edit: |
+      <類似案の代表 1 件>
+    evidence_count: <却下回数>
+    structural_reason: |
+      <なぜ構造的にこのスキルでは効かないか>
+    coach_instruction: |
+      コーチへの恒久指示: <禁止事項 + 代替方針>
+EOF
+  fi
+
+  echo ""
+  echo "-- structural テーマ(即時昇格ルート。structural_defects セクションへ)--"
+  local themes
+  themes=$(find "$target/runs" -name 'structural_themes_for_promotion.yaml' 2>/dev/null | sort)
+  if [ -z "$themes" ]; then
+    echo "structural テーマはありません"
+  else
+    local f
+    for f in $themes; do
+      echo "  📄 ${f#"$root"/}"
+      grep -E 'theme_id:|description:' "$f" | sed 's/^/     /' || true
+    done
+  fi
+
+  echo ""
+  echo "ドメイン共通のパターンは assets/ ではなく .claude/skill-evolve/shared/<domain>.yaml へ"
+  echo "(各 target の config.yaml の shared_permanent_buffers に登録)"
+}
+
+# ---------------------------------------------------------------- main
+case "${1:-}" in
+  install)  shift; cmd_install "$@" ;;
+  init)     shift; cmd_init "$@" ;;
+  status)   shift; cmd_status "$@" ;;
+  check)    shift; cmd_check "$@" ;;
+  promote)  shift; cmd_promote "$@" ;;
+  -h|--help|help|"") usage ;;
+  *) echo "不明なサブコマンド: $1" >&2; usage 1 ;;
+esac

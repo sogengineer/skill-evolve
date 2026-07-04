@@ -2,6 +2,9 @@
 
 LLM エージェントに渡す **「スキル文書(SKILL.md / プロンプト / マニュアル)」を自動で進化させる** ための汎用メタスキル。
 
+> **本書は背景・キーアイデア・位置づけ(概念)のみ**を扱う。
+> ワークフロー仕様の単一情報源は [SKILL.md](./SKILL.md)、人間の実務手順は [USAGE.md](./USAGE.md)。
+
 ## 背景
 
 LLM エージェントが何を出力するかは、モデル本体の賢さよりも **「どんなスキル文書(プロンプト / カンペ / マニュアル)を横に置いて作業させているか」** で大きく決まる。問題はそのスキル文書をどう育てるか。素朴に「LLM 自身に直しといて」と頼むと、自分が書いたものを自分で評価できないため、退行や肥大化を見つけられないまま「直したつもり」で終わる。
@@ -24,15 +27,12 @@ LLM エージェントが何を出力するかは、モデル本体の賢さよ�
 - [背景](#背景)
 - [概要](#概要)
 - [なぜ必要か(背景)](#なぜ必要か背景)
-- [処理フロー](#処理フロー)
-- [詳細説明](#詳細説明)
-- [入力契約](#入力契約)
-- [出力アーティファクト](#出力アーティファクト)
+- [処理フロー(概観)](#処理フロー概観)
 - [いつ使うか / 使わない場面](#いつ使うか--使わない場面)
-- [Red flags](#red-flags)
 - [位置づけと棲み分け](#位置づけと棲み分け)
 - [将来拡張](#将来拡張)
 - [リポジトリ構成](#リポジトリ構成)
+- [使い方(クイックスタート)](#使い方クイックスタート)
 - [参考文献](#参考文献)
 
 ---
@@ -88,7 +88,9 @@ LLM エージェントが何を出力するかは、モデル本体の賢さよ�
 
 ---
 
-## 処理フロー
+## 処理フロー(概観)
+
+各 Step の正確な仕様(入出力・判定条件・パス)は [SKILL.md](./SKILL.md) を参照。以下は概念図。
 
 ```mermaid
 flowchart TD
@@ -139,220 +141,7 @@ flowchart TD
 開始時に横断的に作動** し、baseline 下回りを検出したら直前の編集をロールバックする。
 **Step 9(棄却バッファ昇格)はループ停止後に 1 回だけ実行** され、次セッションへの長期記憶として残る。
 
----
-
-## 詳細説明
-
-### Step -1: pilot run + feedback function 設計(必須・最重要)
-
-**ここを飛ばすと後段は全部無駄になる。**
-
-自動最適化の品質は採点ロジック(`feedback function μ_f`)の精度で決まる。μ_f が壊れた状態で勾配を計算しても、誤った方向にスキルが歪んでいくだけ。
-
-実施手順:
-
-1. test_cases から 5〜10 ケースをピックアップ
-2. 対象 SKILL を手動で適用
-3. rubric で採点
-4. **採点結果が人間の直感と一致するか**を確認
-   - 直感的に正解と思ったケースが × → 採点ロジックが間違い、rubric を修正
-   - 直感的に明らかな失敗が ○ → 採点が甘い、`[critical]` を厳しくする
-5. コーチへの初期メタプロンプトを下書き
-6. 1〜2 イテレーションだけ手動でループを回し、編集案の妥当性を人間が確認
-7. コスト試算(LLM 呼び出し数 × 単価 × 想定イテレーション)
-
-成果物:
-
-- `feedback_spec.md` — μ_f 仕様
-- `coach_meta_prompt.md` — コーチへの初期指示(1 ファイル固定、手動更新)
-- `pilot_report.md` — 数値結果 + 人間判断との一致度
-
-### Step 0: 静的整合チェック + 準備
-
-#### 0a. description ↔ body 整合チェック
-
-frontmatter `description` が謳う trigger / 用途と、body のカバー範囲に乖離がないか確認。乖離があれば本ループに入る前に人間が修正(コーチが description に body を合わせる "再解釈" を防ぐ)。
-
-#### 0b. 作業ディレクトリの準備
-
-対象ディレクトリ直下に `.skill-opt/` を作成(無ければ)し、以下を配置:
-
-- `baseline.md` — 起点バックアップ
-- `changelog.md` — 各イテレーションの差分と採否
-- `rejection-buffer-run.yaml` — per-run(各実行先頭で空に初期化)
-- `rejection-buffer-permanent.yaml` — cross-session(削除厳禁)
-
-### Step 1: 並列ミニバッチ rollout
-
-train ケースを `n_minibatches` 個に均等分割し、各ミニバッチを **独立した選手 subagent** に並列 dispatch(単一メッセージ内で複数 Agent 呼び出し)。同 subagent は再利用しない。
-
-回収する **完全トレース**:
-
-| 種類 | 取り方 |
-|---|---|
-| 最終成果物 | subagent レポート |
-| tool_uses (execution trace) | Task tool 戻り値 |
-| tool_outputs (evaluation trace) | レポート内「ツール戻り値要約」 |
-| reasoning | レポート「推論メモ」 |
-| 不明瞭点・裁量補完 | レポート末尾 |
-
-「成功 / 失敗の ○×」ではなく **自然言語の所見** を残すのが本手法の核心。情報量が桁違いに多い。
-
-### Step 2: ミニバッチ単位リフレクション(並列)
-
-各ミニバッチごとに **新規のリフレクタ subagent** を独立 dispatch。コーチとは役割を分離する。
-
-リフレクタが出力するもの:
-
-- 失敗パターン仮説(case ごとに何が起きていそうか)
-- 共通原因(ミニバッチ内で複数 case に共通する根本原因)
-- 未充足な前提(スキルが暗黙に前提していて、選手が補完しきれていない情報)
-- 削除候補(冗長 / 矛盾箇所)
-- `tool_uses` 偏り観察(他比 3〜5 倍以上なら構造的欠陥仮説)
-
-精度のみで判断するとスキルの構造的欠陥が隠れる。**質的シグナルを常に主、メトリクスは補助**。
-
-### Step 3: 提案統合 → 学習率まで圧縮
-
-**新規のコーチ subagent** に次を渡す:
-
-- `current_skill` 全文
-- 全ミニバッチのリフレクション
-- 2 層の棄却バッファ
-- `coach_meta_prompt.md`
-- `edit_budget` 上限
-
-コーチが取れる手は 3 種類だけ:
-
-| op | 何をするか |
-|---|---|
-| `add` | 行や段落を追加 |
-| `delete` | 既存の行や段落を消す |
-| `replace` | 既存の行や段落を別の文に置き換える |
-
-**「全部書き直し」は禁止**。差分が大きすぎると、どの編集が効いたか追えなくなり、過学習や退行混入も防げない。
-
-統合手順:
-
-1. ミニバッチごとに提案を生成
-2. 重複削除(同じ target/op はマージ)
-3. 優先順位付け:複数ミニバッチで共有された問題への対処 > rationale の強さ > 単純さ
-4. `edit_budget` 件まで truncate
-
-### Step 4: minibatch ゲート
-
-サンプル効率の核心。各編集案ごとに:
-
-1. `current_skill` をベースに編集を仮適用したパッチ案を作る
-2. 同じミニバッチ群で σ(編集前)と σ'(編集後)を測定
-3. `σ' > σ` → Step 5 へ
-4. `σ' ≤ σ` → 即却下、`rejection-buffer-run.yaml` 追記
-
-validation を消費する前にここで篩い落とす。本テスト(数十問)を全案にかけると時間と費用が膨らむため、小テストで明らかにダメなものを落とす。
-
-### Step 5: held-out validation 評価
-
-Step 4 通過案だけ:
-
-1. validation ケース全てに対して新規の検証 subagent で試走
-2. `val_score_after_<i>` を記録
-3. 同じく編集前の `current_skill` で validation 試走、`val_score_before` を記録(毎イテレーション取り直す)
-
-### Step 6: 採否判定 と 適用
-
-各通過案について:
-
-- `delta_i = val_score_after_<i> - val_score_before`
-- `delta_i >= acceptance_margin` なら採用候補
-- 採用候補が複数なら `delta_i` 最大の 1 件のみ採用(**1 イテレーション 1 編集**)
-- 採用 → `target_skill_path` に書き戻し、changelog に記録
-- 不採用 → `rejection-buffer-run.yaml` に追記
-
-### Step 7: 終了判定
-
-次のいずれかで停止:
-
-- `max_iterations` 到達
-- 連続 2 イテレーションで採用ゼロ(頭打ち)
-- 連続 2 ロールバック(構造的に自動改善が機能していない → スキル設計を疑う)
-
-### Step 8: 安全装置
-
-- 各イテレーション開始時、baseline との validation スコア差をチェック。**baseline を下回ったら直前の編集をロールバック**
-- `edit_budget` を超える編集案は rationale の強さで truncate
-- 対象 SKILL.md の上書きは Step 6 の採用確定時のみ(仮適用は別ファイル)
-
-### Step 9: 棄却バッファの 2 層運用と昇格
-
-実行終了時、`rejection-buffer-run.yaml` から `rejection-buffer-permanent.yaml` への昇格判定:
-
-| 昇格条件 | 内容 |
-|---|---|
-| 頻度 | 過去の実行を通じて、類似編集案が **3 回以上** 却下された |
-| 構造性 | リフレクタが「構造的に効かない」と明示診断 |
-| 失敗モードの明確さ | 失敗モード仮説が一般化可能(名前付きパターン) |
-
-昇格時、類似案を **クラスタリングして代表案 1 件** で記録(肥大化防止)。permanent buffer の `coach_instruction` フィールドは、以降コーチが毎回読んで **絶対遵守** する恒久ルールになる。
-
-これが本手法の **長期資産化** の中核。スキルを長く運用するほど、バッファ自体が「このスキルでは何が効かないかのドメイン知識辞典」として育っていく。
-
----
-
-## 入力契約
-
-```yaml
-target_skill_path:       <改善対象 SKILL.md の絶対パス>
-test_cases_path:         <テストケース md の絶対パス>
-feedback_spec_path:      <Step -1 で確定した μ_f 仕様書のパス>
-coach_meta_prompt_path:  <examples/coach_meta_prompt_template.md を複製したパス>
-pilot_mode: full | minimal   # minimal: 1〜2 時間で立ち上げ / full: 3〜5 時間で本格運用
-max_iterations: 3            # minimal なら 2
-edit_budget: 4               # 学習率
-acceptance_margin: 5         # validation 改善がこのポイント以上で採用
-n_minibatches: 4             # minimal なら 2
-```
-
-### test_cases_path の形式
-
-```markdown
-# Test Cases for <target skill name>
-
-## case-01 [train]
-### prompt
-<対象スキルを subagent に渡し、このプロンプトを実行させる>
-
-### rubric
-- [critical] <最低ライン要件>
-- <通常要件>
-- <通常要件>
-
-## case-02 [validation]
-...
-```
-
-test_cases の数は `pilot_mode` に従う:`minimal` なら **6 ケース**(train 4 / val 2)、
-`full` なら **12 ケース**(train 8 / val 4)。`[critical]` を最低 1 つ含めること。
-
----
-
-## 出力アーティファクト
-
-```
-<target_skill ディレクトリ>/
-├── SKILL.md                                  ← 進化済み(本体、visible)
-└── .skill-opt/                               ← skill-evolve の runtime データ
-    ├── baseline.md                           ← 起点バックアップ
-    ├── changelog.md                          ← 全イテレーションの採用編集 + メトリクス推移
-    ├── rejection-buffer-run.yaml             ← この実行の却下案
-    ├── rejection-buffer-permanent.yaml       ← 恒久的失敗パターン + structural_defects(削除厳禁)
-    ├── feedback_spec.md                      ← Step -1 で確定した μ_f 仕様
-    ├── coach_meta_prompt.md                  ← コーチへのメタ指示(1 ファイル固定)
-    ├── pilot_report.md                       ← Step -1 の人間判断との一致度
-    └── .tmp-iter-<N>/                        ← per-iteration の作業ディレクトリ(次イテで上書き)
-        └── structural_themes_for_promotion.yaml  ← コーチが分離した structural テーマ
-```
-
-`.skill-opt/` はドット先頭で `ls` のデフォルト表示から外れる(`.git/` と同じ慣例)。target ディレクトリ本体は SKILL.md のみを visible に保ち、他のスキルと同じ "見た目" を維持する。
+実行中に出てくる「合理化」への警戒リストは [references/red-flags.md](./references/red-flags.md) を参照。
 
 ---
 
@@ -382,24 +171,6 @@ test_cases の数は `pilot_mode` に従う:`minimal` なら **6 ケース**(tra
 | スキル数 10+、継続改善が必要 | ◎ | これが本領 |
 | 新規スキルの骨格作り | × | 人手で書く |
 | rubric が曖昧 / 主観的 | × | 適用不可 |
-
----
-
-## Red flags
-
-実行中によく出てくる「合理化」とその実態:
-
-| 出てくる合理化 | 実態 |
-|---|---|
-| Step -1 pilot は時間がかかるので飛ばそう | μ_f が壊れていると後段は全部無駄。**飛ばし禁止**。 |
-| 選手と同じ subagent にリフレクタもコーチもやらせれば速い | 試走結果を見た当事者は客観評価できない。役割は 3 つに必ず分ける。 |
-| ミニバッチ分割せず train 全件を 1 回で渡せばよくない? | 多視点集約が本手法の核心。1 視点に依存すると診断が偏る。 |
-| validation も train と同じケースで良くない? | 過学習一直線。validation は train から完全分離。 |
-| コーチがいい案を出したから minibatch ゲート飛ばして validation | minibatch ゲートはサンプル効率の心臓。飛ばすと validation コストが線形に増える。 |
-| permanent buffer はパターン化が手間なので per-run だけで十分 | セッション跨ぎの長期失敗が再提案される。Step 9 の昇格運用は必須。 |
-| edit_budget を 1 イテで 7 件にしたい | 編集ごとの寄与が混ざって測れなくなる。デフォルト 4 を超えるなら根拠を明示。 |
-| 精度が baseline 下回ったが rationale は正しい | rationale の正しさと validation スコアは別物。ロールバック発動。 |
-| orchestrator スキルにも本スキルを当てたい | orchestrator は別問題。別途設計が必要。 |
 
 ---
 
@@ -437,21 +208,45 @@ test_cases の数は `pilot_mode` に従う:`minimal` なら **6 ケース**(tra
 
 ```
 skill-evolve/
-├── README.md                          ← このファイル
-├── USAGE.md                           ← 実務手順(Phase A〜D + 裏技 Tips)
-├── SKILL.md                           ← 本体(.claude/skills/ にコピーして使う)
+├── README.md                          ← このファイル(背景・概念のみ)
+├── USAGE.md                           ← 人間の実務手順(Phase A〜D + Tips)
+├── SKILL.md                           ← 本体。ワークフロー仕様の単一情報源
+├── references/                        ← SKILL.md から参照される詳細(progressive disclosure)
+│   ├── contracts.md                   ← 選手 / リフレクタ / コーチの起動契約
+│   ├── formats.md                     ← 全データフォーマット(編集案・バッファ・config)
+│   └── red-flags.md                   ← 「合理化」全パターン表
+├── scripts/
+│   └── skill-evolve                   ← 運用 CLI(install / init / status / check / promote)
 └── examples/
     ├── pilot-template.md              ← Step -1 起動キットの汎用テンプレート
     └── coach_meta_prompt_template.md  ← コーチ subagent へのドメイン依存メタプロンプト雛形
 ```
 
-### 使い方(クイックスタート)
+対象プロジェクト側に作られる状態ディレクトリ(`.claude/skill-evolve/`)のレイアウトは
+[SKILL.md のパス規約](./SKILL.md) を参照。
 
-1. 本リポジトリの `SKILL.md` を、対象プロジェクトの `.claude/skills/skill-evolve/SKILL.md` にコピー
-2. `examples/pilot-template.md` を雛形に Step -1 を実施(`feedback_spec.md` / `pilot_report.md` を作成)
-3. `examples/coach_meta_prompt_template.md` を複製して `coach_meta_prompt.md` を作成、ドメイン前提を埋める
-4. test_cases を準備(`pilot_mode: minimal` なら 6 ケース、`full` なら 12 ケース)
-5. Claude Code から本スキルを起動し、入力契約 YAML を渡す
+---
+
+## 使い方(クイックスタート)
+
+```bash
+# 1. 本リポジトリを clone し、スキルを 1 回だけユーザーレベルにインストール
+#    (~/.claude/skills/skill-evolve への symlink。全プロジェクトから使える)
+git clone <this-repo> && cd skill-evolve
+./scripts/skill-evolve install
+
+# 2. 対象プロジェクトで、改善したいスキルの状態ディレクトリを scaffold
+cd /path/to/your/project
+/path/to/skill-evolve/scripts/skill-evolve init <対象skill名>
+
+# 3. pilot(Step -1)を実施 — USAGE.md Phase B 参照
+#    tests/test_cases.md と assets/{feedback_spec,coach_meta_prompt,pilot_report}.md を確定
+
+# 4. Claude Code から本ループを起動
+#    > /skill-evolve target=<対象skill名> で実行
+```
+
+詳細な手順・判断ポイント・トラブルシューティングは [USAGE.md](./USAGE.md)。
 
 ---
 
